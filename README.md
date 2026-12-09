@@ -1,126 +1,115 @@
-# Money Trackr Mobile
+# Money Trackr — Mobile App
 
-A cross-platform personal finance management app built with Expo (React Native) and TypeScript. Track income, expenses, lending, and budgets with a clean, themeable UI.
+The Android and iOS client of Money Trackr, a personal finance app for tracking income, expenses, lending and a monthly budget. Built with Expo and React Native in TypeScript.
+
+**Android build:** [latest EAS build](https://expo.dev/accounts/zihadhossion/projects/money-trackr-mobile/builds/cfb32163-61e1-4690-acf8-04be9be63dc1)
+
+Part of a three-repo project:
+
+- Mobile app: this repository
+- API: [money-trackr-backend](https://github.com/zihadhossion/money-trackr-backend) (NestJS, MongoDB)
+- Web app: [money-trackr-frontend](https://github.com/zihadhossion/money-trackr-frontend), live at [money-trackr-frontend.vercel.app](https://money-trackr-frontend.vercel.app)
 
 ## Features
 
-- **Dashboard** — Overview of income, expenses, balance, and budget usage with charts
-- **Income Tracking** — Log and categorize income transactions by month
-- **Expense Tracking** — Track spending with category breakdown
-- **Lending Management** — Track money lent to others or borrowed, with repayment records and due dates
-- **Categories** — Create and manage custom income/expense categories with icons and colors
-- **Budget Alerts** — Warning at 80% and danger at 100% of monthly budget
-- **Dark/Light Theme** — System-aware theme with manual toggle
-- **Google Sign-In** — OAuth 2.0 authentication with JWT token auto-refresh
+- **Dashboard** with balance, income and expense totals, budget usage and charts
+- **Income and expenses** with filters, pagination and category breakdowns
+- **Lending** for money lent or borrowed, with repayment records and due dates
+- **Categories** with custom icons and colours, and **notes**
+- **Budget alerts** with a warning at 80% and an alert at 100% of the monthly budget
+- **Settings** for currency, monthly budget, language and profile photo
+- **English and Bangla** interface
+- **Google sign-in** with automatic token refresh
+- Light, dark and system theme
 
-## Tech Stack
+## Tech stack
 
 | Category | Technology |
 |---|---|
-| Framework | Expo ~55.0.7 + React Native 0.83.2 |
-| Language | TypeScript ~5.9.2 |
+| Framework | Expo ~55 + React Native 0.83 |
+| Language | TypeScript ~5.9 |
 | Routing | Expo Router (file-based) |
-| State | React Context API (Auth + Theme) |
-| Authentication | Google Sign-In + JWT (Axios interceptors) |
-| Storage | AsyncStorage + Expo SecureStore |
+| State | React Context (auth, theme, currency, language) |
+| Authentication | `@react-native-google-signin/google-signin` + the API's JWTs |
+| Storage | Expo SecureStore for tokens, AsyncStorage for preferences |
+| HTTP | Axios with request and refresh interceptors |
 | Charts | react-native-gifted-charts |
-| HTTP Client | Axios with token refresh interceptors |
-| Build & Distribution | EAS (Expo Application Services) |
+| i18n | i18next + react-i18next |
+| Build | EAS Build, with an EAS workflow that builds Android on every push to `main` |
 
-## Project Structure
+## How it works
+
+### Tokens in SecureStore, sent as a Bearer header
+
+React Native has no cookie jar, so the app does not use the API's cookies. After Google sign-in it takes the access and refresh tokens from the response body and keeps them in Expo SecureStore (the Android Keystore or the iOS Keychain), not in plain AsyncStorage. A request interceptor attaches `Authorization: Bearer …` and the user's `Accept-Language` to every call. The API accepts the same tokens from a cookie or a header, so web and mobile share one auth contract.
+
+### Refresh and replay on 401
+
+The response interceptor in `src/services/api.ts` catches a `401`, sends the stored refresh token to `POST /auth/refresh`, saves the rotated pair, and replays the failed request. A `_retry` flag makes sure each request refreshes at most once.
+
+### No redirect loop when a session dies
+
+The interceptor lives outside React, so on its own it could clear storage but not the signed-in user held in `AuthContext`. The context would still report the user as signed in, and the login screen would bounce straight back into the tabs forever. `AuthContext` registers a callback with the API client (`setOnAuthFailure`), so a failed refresh clears storage, clears the user, and then routes to login.
+
+On launch, the app restores the session from SecureStore only if the refresh token has not expired. Otherwise it starts at the login screen.
+
+### Fresh data when you come back to a tab
+
+`useRefreshOnFocus` reloads a screen's data whenever the tab regains focus, skipping the first focus so it does not duplicate the initial fetch. An expense added on one tab shows up on the dashboard without a manual pull-to-refresh.
+
+### Budget percentage from the server
+
+The API returns `budgetUsed` already as a percentage of the monthly budget, and the app uses it as is. An earlier version divided it by the budget again, which turned 62% into 0.31% and stopped the 80% and 100% alerts from ever firing.
+
+## Project structure
 
 ```
-money-trackr-mobile/
-├── app/                    # Expo Router file-based routes
-│   ├── _layout.tsx         # Root layout with providers
-│   ├── (auth)/             # Auth screens (login)
-│   └── (tabs)/             # Tab screens (dashboard, income, expenses, lending, categories, settings)
-├── src/
-│   ├── components/
-│   │   ├── ui/             # Reusable UI components (StatCard, TransactionItem, etc.)
-│   │   ├── forms/          # Form components (ExpenseForm, IncomeForm, LendingForm, etc.)
-│   │   └── charts/         # Chart components (ExpensePieChart, TrendsBarChart)
-│   ├── contexts/           # AuthContext, ThemeContext
-│   ├── services/           # API service layer (expense, income, lending, category, etc.)
-│   ├── hooks/              # Custom hooks (useBottomSheet)
-│   ├── theme/              # Color palettes, form styles, screen styles
-│   ├── types/              # TypeScript type definitions
-│   ├── utils/              # Currency formatting, date utilities, storage helpers
-│   └── enums/              # LendingType, LendingStatus
-├── assets/                 # App icons and images
-├── app.json                # Expo app configuration
-├── eas.json                # EAS build configuration
-└── .env.example            # Environment variables template
+app/
+  _layout.tsx         root layout with providers
+  (auth)/login.tsx    Google sign-in
+  (tabs)/             dashboard, income, expenses, lending, settings
+  categories.tsx      category management
+  notes.tsx           notes
+  guide.tsx           in-app guide
+src/
+  services/           Axios client and one service per API area
+  contexts/           Auth, Theme, Currency, Language
+  hooks/              async data, list filters, pagination, bottom sheets, refresh on focus
+  components/         ui/, forms/, charts/, skeletons/
+  locales/            English and Bangla strings
+  utils/              SecureStore helpers, JWT expiry check, currency and dates
+.eas/workflows/       EAS workflow that builds Android on push to main
 ```
 
-## Getting Started
+## Running locally
 
-### Prerequisites
-
-- [Node.js](https://nodejs.org/) 18+
-- [Expo CLI](https://docs.expo.dev/get-started/installation/) — `npm install -g expo-cli`
-- [EAS CLI](https://docs.expo.dev/eas/) (for builds) — `npm install -g eas-cli`
-- Android Studio or Xcode for running on emulator/simulator
-
-### Installation
+Requirements: Node.js 18+, a running [backend](https://github.com/zihadhossion/money-trackr-backend), and Android Studio or Xcode. Google sign-in uses a native module, so the app runs as a development build, not in Expo Go.
 
 ```bash
-# Clone the repository
-git clone <repo-url>
+git clone https://github.com/zihadhossion/money-trackr-mobile.git
 cd money-trackr-mobile
-
-# Install dependencies
 npm install
-```
-
-### Environment Setup
-
-Copy `.env.example` to `.env` and fill in the values:
-
-```bash
 cp .env.example .env
 ```
 
 | Variable | Description |
 |---|---|
-| `EXPO_PUBLIC_API_URL` | Backend API base URL (e.g., `http://10.0.2.2:3000/api` for Android emulator) |
-| `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` | Google OAuth Web Client ID |
-| `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` | Google OAuth Android Client ID |
-| `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` | Google OAuth iOS Client ID |
-
-> Get Google Client IDs from the [Google Cloud Console](https://console.cloud.google.com/).
-
-### Running
+| `EXPO_PUBLIC_API_URL` | API base URL, for example `http://10.0.2.2:3000/api` from the Android emulator |
+| `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` | Google OAuth web client id |
+| `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` | Google OAuth Android client id |
+| `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` | Google OAuth iOS client id |
 
 ```bash
-# Start Expo dev server
-npm start
-
-# Run on Android emulator
-npm run android
-
-# Run on iOS simulator
-npm run ios
-
-# Run in browser
-npm run web
+npm run android   # build and run on an Android emulator or device
+npm run ios       # build and run on the iOS simulator
+npm start         # start the dev server for an installed development build
 ```
 
 ## Building
 
-> Running on a physical device without EAS — plus the Expo Go, MIUI install, and
-> Google Sign-In signing pitfalls — is documented in
-> [docs/local-build.md](docs/local-build.md).
-
 ```bash
-# Build for Android
-eas build --platform android
-
-# Build for iOS
-eas build --platform ios
-
-# Build for both platforms
-eas build --platform all
+npx eas-cli build --platform android
+npx eas-cli build --platform ios
 ```
 
 ## License
